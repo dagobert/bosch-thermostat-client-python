@@ -167,7 +167,7 @@ class NefitMissingEndpointTests(unittest.IsolatedAsyncioTestCase):
         # nothing from the connector itself.
         self.assertEqual(len(warnings), 2)
         self.assertTrue(all(r.name.endswith("sensors.sensor") for r in warnings))
-        self.assertIn("HTTP/1.0 404", warnings[0].getMessage())
+        self.assertIn("HTTP 404", warnings[0].getMessage())
         self.assertEqual(indicator.state, "unavailable")
 
 

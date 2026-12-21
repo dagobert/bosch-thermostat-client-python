@@ -3,7 +3,11 @@ import pytest
 from unittest.mock import MagicMock
 from aiohttp import ClientSession
 from bosch_thermostat_client.connectors import HttpConnector
-from bosch_thermostat_client.exceptions import DeviceConnectionError, DeviceException
+from bosch_thermostat_client.exceptions import (
+    DeviceConnectionError,
+    DeviceException,
+    FailedAuthException,
+)
 from .gateway_test_server import GatewayTestServer
 
 TIMEOUT = 2
@@ -70,5 +74,5 @@ async def test_request_forbidden():
             request = await server.receive_request()
             assert request.path_qs == "/blablabla"
             server.send_response(request, status=403)
-            with pytest.raises(DeviceException): # Connector wraps ResponseException in DeviceException
+            with pytest.raises(FailedAuthException):
                 await task

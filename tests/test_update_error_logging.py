@@ -2,7 +2,7 @@
 
 import logging
 
-from bosch_thermostat_client.exceptions import DeviceException
+from bosch_thermostat_client.exceptions import DeviceException, EndpointNotFoundError
 from bosch_thermostat_client.sensors.sensor import (
     MISSING_ENDPOINT_WARNING_INTERVAL,
     Sensor,
@@ -20,8 +20,10 @@ def _sensor():
 
 def test_missing_endpoint_errors_are_throttled_but_rechecked(caplog):
     entity = _sensor()
-    error = DeviceException(
-        "URI /heatingCircuits/hc1/suWiThreshold doesn not exist: 404"
+    error = EndpointNotFoundError(
+        "HTTP 404 for /heatingCircuits/hc1/suWiThreshold",
+        path="/heatingCircuits/hc1/suWiThreshold",
+        status=404,
     )
 
     with caplog.at_level(logging.DEBUG):

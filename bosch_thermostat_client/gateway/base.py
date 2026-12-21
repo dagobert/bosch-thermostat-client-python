@@ -41,6 +41,7 @@ from bosch_thermostat_client.db import (
     get_initial_db,
 )
 from bosch_thermostat_client.exceptions import (
+    BoschException,
     DeviceConnectionError,
     DeviceException,
     FirmwareException,
@@ -146,6 +147,8 @@ class BaseGateway:
         try:
             response = await self._connector.get(self._db[GATEWAY].get(DATE))
             date = response.get(VALUE)
+        except DeviceConnectionError:
+            raise
         except DeviceException:
             date = datetime.now().strftime(
                 self._db.get("date_format", "%Y-%m-%dT%H:%M:%S")
@@ -252,6 +255,8 @@ class BaseGateway:
                     supported.append(circuit)
                     if circuit_object[0].number_switches:
                         supported.append(NUMBER)
+            except DeviceConnectionError:
+                raise
             except DeviceException as err:
                 _LOGGER.debug("Circuit %s not found. Skipping it. %s", circuit, err)
                 pass
@@ -366,20 +371,21 @@ class BaseGateway:
             path = f"/{path}"
         try:
             return await self._connector.get(path)
-        except DeviceException as err:
-            _LOGGER.error(err)
+        except BoschException as err:
+            _LOGGER.error("raw_query failed for %s: %s", path, err)
+            return None
 
     async def raw_put(self, path: str, value: Any) -> None:
         """Run RAW PUT."""
         if not path or not isinstance(path, str):
-            _LOGGER.error("Invalid path provided for raw_put: %s", path)
-            return
+            raise ValueError(f"Invalid path provided for raw_put: {path!r}")
         if not path.startswith("/"):
             path = f"/{path}"
         try:
             return await self._connector.put(path=path, value=value)
-        except DeviceException as err:
-            _LOGGER.error(err)
+        except BoschException as err:
+            _LOGGER.error("raw_put failed for %s: %s", path, err)
+            raise
 
     async def close(self, force: bool = False) -> None:
         await self._connector.close(force)

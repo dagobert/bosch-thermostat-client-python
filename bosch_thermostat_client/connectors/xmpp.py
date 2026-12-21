@@ -27,6 +27,9 @@ from bosch_thermostat_client.exceptions import (
     BoschException,
     DeviceConnectionError,
     DeviceException,
+    DeviceResponseError,
+    DeviceServerError,
+    EndpointNotFoundError,
     EncryptionException,
     FailedAuthException,
     MsgConnectionError,
@@ -42,7 +45,6 @@ _LINE_SPLIT = re.compile(r"\r\r|\r\n|\n|\r")
 _HEADER_LINE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:")
 _STATUS_2XX = re.compile(r"HTTP/1\.[0-1] 2\d\d")
 _STATUS_ERROR = re.compile(r"HTTP/1\.[0-1] [45]\d\d")
-_STATUS_NOT_FOUND = re.compile(r"HTTP/1\.[0-1] 404\b")
 
 
 @dataclass
@@ -227,30 +229,25 @@ class XMPPBaseConnector:
             try:
                 data = await self._request(method=GET, path=path)
                 if data:
-                    _LOGGER.debug("Response to GET request %s: %s", path, json.dumps(data))
+                    _LOGGER.debug("Received GET response for %s", path)
                     return data
-            except (asyncio.TimeoutError, MsgException) as err:
-                _LOGGER.debug("XMPP request error for %s (attempt %d): %s", path, attempt + 1, err)
+            except (asyncio.TimeoutError, MsgConnectionError) as err:
+                _LOGGER.debug(
+                    "XMPP transport error for %s (attempt %d): %s",
+                    path,
+                    attempt + 1,
+                    err,
+                )
                 if attempt == 1:
                     if "/devices" in path or "productLookup" in path:
-                        _LOGGER.debug("XMPP request for %s failed after 2 attempts (expected for some models)", path)
-                    elif _STATUS_NOT_FOUND.match(str(err)):
-                        # The endpoint does not exist on this firmware. The
-                        # caller decides how loudly to report it.
                         _LOGGER.debug(
-                            "XMPP request for %s failed after 2 attempts: not found",
+                            "XMPP request for %s failed after 2 attempts "
+                            "(expected for some models)",
                             path,
                         )
                     else:
                         _LOGGER.warning("XMPP request for %s failed after 2 attempts", path)
-                    # Preserve "the device was unreachable" across the retry, so
-                    # a consumer can tell it apart from a gateway that answered.
-                    error_type = (
-                        DeviceConnectionError
-                        if isinstance(err, (asyncio.TimeoutError, DeviceConnectionError))
-                        else DeviceException
-                    )
-                    raise error_type(
+                    raise DeviceConnectionError(
                         f"XMPP request error for {path} after 2 attempts: {err}"
                     ) from err
             except EncryptionException as err:
@@ -266,26 +263,28 @@ class XMPPBaseConnector:
         raise DeviceException(f"Error requesting data from {path}: empty response")
 
     async def put(self, path, value):
-        _LOGGER.debug("Sending PUT request to %s with value %s", path, value)
+        _LOGGER.debug("Sending PUT request to %s", path)
         json_data = json.dumps({"value": value})
         try:
             data = await self._request(
                 method=PUT,
                 encrypted_msg=self._encryption.encrypt(json_data),
                 path=path,
-                payload=json_data,
             )
         except EncryptionException as err:
             raise DeviceException(f"Can't decrypt response for {path}: {err}") from err
         if data:
             return True
+        raise DeviceResponseError(
+            f"Empty response to XMPP PUT for {path}", method=PUT, path=path
+        )
 
-    async def _request(self, method, path, encrypted_msg=None, timeout=None, payload=None):
+    async def _request(self, method, path, encrypted_msg=None, timeout=None):
         if timeout is None:
             timeout = REQUEST_TIMEOUT
         async with self._request_lock:
             data = None
-            _LOGGER.debug("XMPP unencrypted request: %s %s%s", method, path, f" payload: {payload}" if payload else "")
+            _LOGGER.debug("Sending XMPP %s request to %s", method, path)
             try:
                 if not self._auth_success:
                     _LOGGER.info("XMPP not authorized, connecting...")
@@ -314,7 +313,7 @@ class XMPPBaseConnector:
                 await put_lock.acquire()
 
             msg_to_send = self._build_message(method=method, path=path, data=encrypted_msg, seq_no=seq_no)
-            _LOGGER.debug("Sending XMPP message (Seq: %d) to %s: %s", seq_no, self._to, msg_to_send)
+            _LOGGER.debug("Sending XMPP message (Seq: %d) to %s", seq_no, self._to)
             try:
                 self.client.send_message(mto=self._to, mbody=msg_to_send, mtype="chat")
                 async with asyncio.timeout(timeout):
@@ -496,15 +495,39 @@ class XMPPBaseConnector:
             entry = self._match_response(seq_no, None)
             if entry is None:
                 return
-            if http_response.split()[1] == "401":
+            status = int(http_response.split()[1])
+            if status in (401, 403):
                 # A rejected credential is not a transport error: it has to
                 # reach the consumer so it can ask for a new access key.
                 entry.future.set_exception(
-                    FailedAuthException(f"401 for {entry.path}: {body}")
+                    FailedAuthException(f"HTTP {status} for {entry.path}")
+                )
+            elif status == 404:
+                entry.future.set_exception(
+                    EndpointNotFoundError(
+                        f"HTTP 404 for {entry.path}",
+                        method=entry.method,
+                        path=entry.path,
+                        status=status,
+                    )
+                )
+            elif 500 <= status < 600:
+                entry.future.set_exception(
+                    DeviceServerError(
+                        f"HTTP {status} for {entry.path}",
+                        method=entry.method,
+                        path=entry.path,
+                        status=status,
+                    )
                 )
             else:
                 entry.future.set_exception(
-                    MsgException(f"{http_response} for {entry.path}: {body}")
+                    MsgException(
+                        f"HTTP {status} for {entry.path}",
+                        method=entry.method,
+                        path=entry.path,
+                        status=status,
+                    )
                 )
 
     @staticmethod

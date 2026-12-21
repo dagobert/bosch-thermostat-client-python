@@ -12,7 +12,13 @@ from aiohttp.client_exceptions import (
 from bosch_thermostat_client.const.ivt import HTTP_HEADER, IVT
 from bosch_thermostat_client.const import APP_JSON, GET, PUT
 from bosch_thermostat_client.exceptions import (
-    DeviceConnectionError, DeviceException, ResponseException,
+    DeviceConnectionError,
+    DeviceResponseError,
+    DeviceServerError,
+    EndpointNotFoundError,
+    EncryptionException,
+    FailedAuthException,
+    ResponseException,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,15 +62,46 @@ class HttpConnector:
             async with method(self._format_url(path), **kwargs) as res:
                 return await get_response(method.__name__, res)
         except ClientResponseError as err:
-            raise DeviceException(f"URI {path} doesn not exist: {err}")
+            status = err.status
+            message = f"HTTP {status} for {path}: {err.message or err}"
+            if status in (401, 403):
+                raise FailedAuthException(message) from err
+            if status == 404:
+                raise EndpointNotFoundError(
+                    message, method=method.__name__.upper(), path=path, status=status
+                ) from err
+            if 500 <= status < 600:
+                raise DeviceServerError(
+                    message, method=method.__name__.upper(), path=path, status=status
+                ) from err
+            raise DeviceResponseError(
+                message, method=method.__name__.upper(), path=path, status=status
+            ) from err
         except ClientConnectionError as err:
-            raise DeviceConnectionError(err) from err
+            raise DeviceConnectionError(
+                f"Connection failed for {path}: {err}",
+                method=method.__name__.upper(), path=path,
+            ) from err
         except ResponseException as err:
-            raise DeviceException(f"Error requesting data from {path}: {err}")
+            raise DeviceResponseError(
+                f"Invalid response for {path}: {err}",
+                method=method.__name__.upper(), path=path, status=err._status or None,
+            ) from err
+        except (EncryptionException, json.JSONDecodeError, UnicodeDecodeError, ValueError) as err:
+            raise DeviceResponseError(
+                f"Unable to decode response for {path}: {err}",
+                method=method.__name__.upper(), path=path,
+            ) from err
         except ClientError as err:
-            raise DeviceException(f"Error connecting to client {path}: {err}")
+            raise DeviceResponseError(
+                f"HTTP client error for {path}: {err}",
+                method=method.__name__.upper(), path=path,
+            ) from err
         except AsyncTimeout as err:
-            raise DeviceConnectionError(f"Connection timed out for {path}.") from err
+            raise DeviceConnectionError(
+                f"Connection timed out for {path}.",
+                method=method.__name__.upper(), path=path,
+            ) from err
 
     def _format_url(self, path):
         """Format URL to make requests to gateway."""
@@ -89,7 +126,7 @@ class HttpConnector:
                 skip_auto_headers=["Accept-Encoding", "Accept"],
                 raise_for_status=True,
             )
-            _LOGGER.debug("Response to GET request %s: %s", path, json.dumps(data))
+            _LOGGER.debug("Received GET response for %s", path)
             return data
 
     async def put(self, path, value):

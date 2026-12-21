@@ -246,7 +246,7 @@ async def test_encryption_failure_is_a_device_exception():
 
 
 @pytest.mark.asyncio
-async def test_http_error_status_raises_msg_exception():
+async def test_http_forbidden_raises_authentication_exception():
     connector, _ = _make()
     future = _pending(connector, 2, "get", "/gateway/uuid")
 
@@ -255,7 +255,7 @@ async def test_http_error_status_raises_msg_exception():
     )
 
     assert future.done()
-    with pytest.raises(MsgException):
+    with pytest.raises(FailedAuthException):
         await future
 
 

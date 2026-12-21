@@ -53,18 +53,24 @@ class StartupConnectionTests(unittest.IsolatedAsyncioTestCase):
             await connector.get("/system/info")
         self.assertEqual(type(caught.exception).__name__, "DeviceConnectionError")
 
-    async def test_http_status_is_not_connection_failure(self):
-        for status in (401, 404):
-            session = FailingSession(
-                ClientResponseError(
-                    Mock(real_url="http://gateway.invalid/"), (), status=status
-                )
-            )
-            connector = HttpConnector("gateway.invalid", Mock(), loop=session)
-            with self.assertRaises(exceptions.DeviceException) as caught:
-                await connector.get("/missing")
-            self.assertEqual(type(caught.exception), exceptions.DeviceException)
-            self.assertEqual(session.calls, 1)
+    async def test_http_404_is_not_connection_failure(self):
+        session = FailingSession(
+            ClientResponseError(Mock(real_url="http://gateway.invalid/"), (), status=404)
+        )
+        connector = HttpConnector("gateway.invalid", Mock(), loop=session)
+        with self.assertRaises(exceptions.EndpointNotFoundError) as caught:
+            await connector.get("/missing")
+        self.assertNotIsInstance(caught.exception, exceptions.DeviceConnectionError)
+        self.assertEqual(session.calls, 1)
+
+    async def test_http_401_is_an_authentication_failure(self):
+        session = FailingSession(
+            ClientResponseError(Mock(real_url="http://gateway.invalid/"), (), status=401)
+        )
+        connector = HttpConnector("gateway.invalid", Mock(), loop=session)
+        with self.assertRaises(exceptions.FailedAuthException):
+            await connector.get("/missing")
+        self.assertEqual(session.calls, 1)
 
     async def test_identity_failure_reaches_check_connection(self):
         gateway = self.gateway()

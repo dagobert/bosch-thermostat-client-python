@@ -1,20 +1,16 @@
 from __future__ import annotations
 import logging
-from bosch_thermostat_client.exceptions import DeviceConnectionError, DeviceException
+from bosch_thermostat_client.exceptions import (
+    DeviceConnectionError,
+    DeviceException,
+    EndpointNotFoundError,
+)
 from bosch_thermostat_client.helper import BoschSingleEntity, DeviceClassEntity
 from bosch_thermostat_client.const import ID, RESULT, URI, TYPE, REGULAR, VALUE
 from bosch_thermostat_client.const.ivt import INVALID
 
 _LOGGER = logging.getLogger(__name__)
 
-MISSING_ENDPOINT_ERROR_MARKERS = (
-    # HTTP connector.
-    "doesn not exist: 404",
-    "does not exist: 404",
-    # XMPP connector: "<status line> for <path>: <body>".
-    "HTTP/1.0 404",
-    "HTTP/1.1 404",
-)
 MISSING_ENDPOINT_WARNING_INTERVAL = 60
 
 
@@ -69,8 +65,7 @@ class Sensor(BoschSingleEntity, DeviceClassEntity):
 
     @staticmethod
     def _is_missing_endpoint_error(error: Exception) -> bool:
-        error_text = str(error)
-        return any(marker in error_text for marker in MISSING_ENDPOINT_ERROR_MARKERS)
+        return isinstance(error, EndpointNotFoundError)
 
     def _should_log_update_error(self, uri: str, error: Exception) -> bool:
         if not self._is_missing_endpoint_error(error):
