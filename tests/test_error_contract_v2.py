@@ -54,6 +54,61 @@ async def test_http_statuses_have_specific_exceptions(status, exception):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "exception"),
+    (
+        (401, FailedAuthException),
+        (403, FailedAuthException),
+        (404, EndpointNotFoundError),
+        (500, DeviceServerError),
+        (418, DeviceResponseError),
+    ),
+)
+async def test_http_put_failure_reaches_raw_put(status, exception):
+    """Rejected writes must reach the integration, without a second request."""
+    async with GatewayTestServer() as server:
+        async with ClientSession() as session:
+            encryption = MagicMock()
+            encryption.encrypt.return_value = b"encrypted request"
+            gateway = BaseGateway("gateway.invalid")
+            gateway._connector = HttpConnector(
+                f"{server.host}:{server.port}", encryption, loop=session
+            )
+            task = asyncio.create_task(gateway.raw_put("/test", "value"))
+            request = await server.receive_request()
+            assert request.method == "PUT"
+            server.send_response(request, status=status, text="rejected")
+
+            with pytest.raises(exception) as caught:
+                await task
+            assert server.awaiting_request_count == 0
+
+    if isinstance(caught.value, (EndpointNotFoundError, DeviceResponseError)):
+        assert caught.value.method == "PUT"
+        assert caught.value.path == "/test"
+        assert caught.value.status == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "expected"), ((204, "", True), (200, "ok", "ok"))
+)
+async def test_http_put_success_preserves_return_value(status, body, expected):
+    """A 204 or a successful response body remains compatible with callers."""
+    async with GatewayTestServer() as server:
+        async with ClientSession() as session:
+            encryption = MagicMock()
+            encryption.encrypt.return_value = b"encrypted request"
+            connector = HttpConnector(
+                f"{server.host}:{server.port}", encryption, loop=session
+            )
+            task = asyncio.create_task(connector.put("/test", "value"))
+            request = await server.receive_request()
+            server.send_response(request, status=status, text=body)
+            assert await task == expected
+
+
+@pytest.mark.asyncio
 async def test_bad_json_is_a_response_error():
     """A 200 response with an unusable body must not leak a decoder error."""
     async with GatewayTestServer() as server:

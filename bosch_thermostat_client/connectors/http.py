@@ -138,6 +138,7 @@ class HttpConnector:
                 data=self._encryption.encrypt(json.dumps({"value": value})),
                 headers=HTTP_HEADER,
                 timeout=self._request_timeout,
+                raise_for_status=True,
             )
 
     async def close(self, force=False):
